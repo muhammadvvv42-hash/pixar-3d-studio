@@ -1,2 +1,24 @@
-# pixar-3d-studio
-Free code-driven Pixar 3D Animation Studio (Blender Cycles SSS shaders + Rhubarb Lip Sync + Google Colab GPU)
+# 🎬 Pixar 3D Studio (100% Free, Code + Shaders, Zero AI Quotas)
+
+Автономная 3D-мультстудия на базе **Blender 4.2 LTS + Python + Cycles GPU (SSS-шейдеры, AgX, боке) + Rhubarb Lip Sync**.
+Работает бесплатно на видеокарте **Google Colab (T4 GPU)** или **Kaggle (30 ч/нед бесплатных GPU)** — **без лимитов на количество видео и без платных ИИ-подписок**.
+
+## Структура репозитория
+- `engine/pixar_shaders.py` — студийные Pixar-шейдеры для Cycles (SSS-кожа, влажные глянцевые глаза, фактура ткани, 3-точечный свет + контровой синий свет из вечернего окна + тёплая зелёная лампа + Bloom + боке).
+- `engine/lipsync_rhubarb.py` — автоматический липсинк по звуку через open-source **Rhubarb Lip Sync** (точное попадание губ в каждый слог) + процедурная актёрская игра (моргания, брови, дыхание, повороты головы, выход из T-pose).
+- `engine/render_episode.py` — главный скрипт автоматического рендера эпизода из командной строки Blender.
+- `notebooks/03_Blender_Pixar_Studio.ipynb` — готовый 1-клик файл Google Colab.
+
+## Как запускать новые серии автономно (без траты лимитов ИИ!)
+1. Загрузи новую озвучку (`.wav` или `.mp3`) в папку `NeOtvechat_3D_Studio` на Google Диске.
+2. Открой `03_Blender_Pixar_Studio.ipynb` в Google Colab (с включённой бесплатной **T4 GPU**).
+3. Укажи имя аудиофайла и нажми **`Среда выполнения → Выполнить все`**.
+4. Colab сам подтянет свежий код из этого репозитория, прогонит Rhubarb Lip Sync, отрендерит сцену в Blender Cycles и сохранит готовый MP4 на твой Google Диск.
+
+## Текущий статус проекта (`PROJECT_STATUS`)
+- **Стиль:** Вариант А — мягкий студийный 3D Pixar (Cycles + SSS + AgX Punchy + глубина резкости f/1.8 + Bloom).
+- **Google Drive папка проекта:** `NeOtvechat_3D_Studio` (`ID: 1njRhZnzUyhk7pS3IIFOZA_oXwSDoAeRM`).
+- **Текущий этап:** v1.0 — первый 5-секундный тест Blender Cycles + Rhubarb Lip Sync на стилизованном 3D-персонаже с готовыми ARKit/Oculus виземами.
+- **Следующие шаги после теста:**
+  1. Подключить второго персонажа (рыжего парня) + 3D-телефоны с динамическими экранами (`Do Not Answer`, `14 → 15`).
+  2. Добавить библиотеку бесплатных анимаций тела с Mixamo (`.fbx`) и JSON-сценарии для автоматического монтажа многокамерных серий (восьмёрка, общий план, крупные планы).

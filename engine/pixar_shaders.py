@@ -28,19 +28,19 @@ def configure_cycles_gpu(scene, samples=32, width=720, height=1280, fps=24):
     # Cycles quality & speed tuning for Tesla T4
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
-    scene.cycles.adaptive_threshold = 0.03
+    scene.cycles.adaptive_threshold = 0.04
     scene.cycles.use_denoising = True
     scene.cycles.denoiser = "OPENIMAGEDENOISE"
-    scene.cycles.max_bounces = 6
-    scene.cycles.diffuse_bounces = 3
-    scene.cycles.glossy_bounces = 3
-    scene.cycles.transmission_bounces = 4
-    scene.cycles.transparent_max_bounces = 4
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 2
+    scene.cycles.glossy_bounces = 2
+    scene.cycles.transmission_bounces = 2
+    scene.cycles.transparent_max_bounces = 3
 
-    # Activate NVIDIA GPU (OptiX preferred on Turing/T4, fallback CUDA)
+    # Activate NVIDIA GPU (CUDA starts instantly on T4 without OptiX compile freeze)
     prefs = bpy.context.preferences.addons["cycles"].preferences
     gpu_activated = False
-    for backend in ("OPTIX", "CUDA"):
+    for backend in ("CUDA", "OPTIX"):
         try:
             prefs.compute_device_type = backend
             prefs.get_devices()
@@ -49,15 +49,15 @@ def configure_cycles_gpu(scene, samples=32, width=720, height=1280, fps=24):
                 for d in prefs.devices:
                     d.use = (d.type == backend)
                 scene.cycles.device = "GPU"
-                print(f"[PixarStudio] Cycles GPU enabled: {backend} ({[d.name for d in gpus]})")
+                print(f"[PixarStudio] Cycles GPU enabled: {backend} ({[d.name for d in gpus]})", flush=True)
                 gpu_activated = True
                 break
         except Exception as e:
-            print(f"[PixarStudio] Backend {backend} skipped: {e}")
+            print(f"[PixarStudio] Backend {backend} skipped: {e}", flush=True)
 
     if not gpu_activated:
         scene.cycles.device = "CPU"
-        print("[PixarStudio] WARNING: No GPU found, falling back to Cycles CPU")
+        print("[PixarStudio] WARNING: No GPU found, falling back to Cycles CPU", flush=True)
 
 
 def setup_compositor_bloom(scene):

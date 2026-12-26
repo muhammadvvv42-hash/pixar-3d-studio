@@ -166,14 +166,24 @@ def main():
     # Setup 9:16 cinema camera focused on face with bokeh
     setup_pixar_camera(head_pos, total_frames=total_frames, fps=args.fps)
 
-    # Render PNG sequence (lossless, resumable, fast encode via ffmpeg)
+    # Render PNG sequence with live per-frame progress so Colab never idles out
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
-    scene.render.filepath = os.path.join(args.out_dir, "frame_")
 
-    print(f"[PixarStudio] Starting Cycles GPU render: {total_frames} frames @ {args.width}x{args.height} ({args.samples} samples)...")
-    bpy.ops.render.render(animation=True)
-    print("[PixarStudio] Render finished successfully!")
+    print(f"[PixarStudio] Starting Cycles GPU render: {total_frames} frames @ {args.width}x{args.height} ({args.samples} samples)...", flush=True)
+    import time
+    t0 = time.time()
+    for fr in range(1, total_frames + 1):
+        scene.frame_set(fr)
+        frame_path = os.path.join(args.out_dir, f"frame_{fr:04d}.png")
+        scene.render.filepath = frame_path
+        bpy.ops.render.render(write_still=True)
+        if fr == 1 or fr % 10 == 0 or fr == total_frames:
+            elapsed = time.time() - t0
+            per_f = elapsed / fr
+            eta = per_f * (total_frames - fr)
+            print(f"[PixarStudio] Кадр {fr}/{total_frames} готов ({per_f:.2f} сек/кадр, осталось ~{eta:.0f} сек)", flush=True)
+    print("[PixarStudio] Render finished successfully!", flush=True)
 
 
 if __name__ == "__main__":

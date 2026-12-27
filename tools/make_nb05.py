@@ -102,6 +102,58 @@ LOCAL_RIGS = "/content/rigs_studio"
 os.makedirs(LOCAL_RIGS, exist_ok=True)
 os.makedirs(RIGS_DIR, exist_ok=True)
 
+def fetch_file_robust(url, dst_path):
+    """Надёжное скачивание больших файлов с обходом HTTP/2 ошибки curl (код 92)."""
+    if os.path.exists(dst_path):
+        os.remove(dst_path)
+    # 1) curl с жёстким HTTP/1.1 + автодокачка + 5 повторов
+    cmd = [
+        "curl", "--http1.1", "-fSL",
+        "--retry", "5", "--retry-delay", "3", "--retry-all-errors",
+        "-C", "-", "-A", "Mozilla/5.0",
+        "--progress-bar", "-o", dst_path, url,
+    ]
+    rc = subprocess.run(cmd).returncode
+    if rc == 0 and os.path.exists(dst_path) and os.path.getsize(dst_path) > 1_000_000:
+        return
+
+    # 2) Fallback: потоковая загрузка средствами Python (чистый HTTP/1.1)
+    print(f"   ⚠️ curl завершился с кодом {rc}, качаю напрямую через Python HTTP/1.1...", flush=True)
+    if os.path.exists(dst_path):
+        os.remove(dst_path)
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(dst_path, "wb") as out:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                next_mb = 15
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    if done >= next_mb * 1024 * 1024:
+                        if total:
+                            print(f"      ... {done/1e6:.1f} / {total/1e6:.1f} MB", flush=True)
+                        else:
+                            print(f"      ... {done/1e6:.1f} MB", flush=True)
+                        next_mb += 15
+            if os.path.getsize(dst_path) > 1_000_000:
+                return
+        except Exception as e:
+            last_err = e
+            print(f"   ⚠️ Попытка {attempt}/3: {e}", flush=True)
+    raise RuntimeError(f"❌ Не удалось скачать {url}: {last_err}")
+
+def verify_blend_magic(path):
+    """Проверяет, что скачался реальный .blend (BLENDER / zstd / gzip), а не HTML-ошибка."""
+    head = open(path, "rb").read(8)
+    ok = head.startswith(b"BLENDER") or head.startswith(b"\x28\xb5\x2f\xfd") or head.startswith(b"\x1f\x8b")
+    assert ok, f"❌ Файл {path} повреждён (заголовок: {head!r})"
+
 def download_studio_rig(name, page_urls):
     drive_blend = f"{RIGS_DIR}/{name}.blend"
     local_blend = f"{LOCAL_RIGS}/{name}.blend"
@@ -117,9 +169,9 @@ def download_studio_rig(name, page_urls):
             print(f"🔎 Ищу прямую ссылку для {name.upper()} на {page_url}...", flush=True)
             req = urllib.request.Request(page_url, headers={"User-Agent": "Mozilla/5.0"})
             html = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", errors="ignore")
-            m = re.search(r'href="(/download-source/files/[^"]+\.(?:blend|zip))"', html)
+            m = re.search(r'href="(/download-source/files/[^"\'\s]+\.(?:blend|zip)(?:\?[^"\'\s]*)?)"', html)
             if not m:
-                m = re.search(r'href="(https?://[^"]+\.(?:blend|zip))"', html)
+                m = re.search(r'href="(https?://[^"\'\s]+\.(?:blend|zip)(?:\?[^"\'\s]*)?)"', html)
             if m:
                 raw = m.group(1)
                 dl_url = raw if raw.startswith("http") else f"https://studio.blender.org{raw}"
@@ -131,10 +183,11 @@ def download_studio_rig(name, page_urls):
     if not dl_url:
         raise RuntimeError(f"❌ Не удалось найти прямую ссылку на {name}. Напиши мне «проверь ссылку»!")
 
-    is_zip = dl_url.lower().endswith(".zip")
+    clean_path = dl_url.split("?")[0].lower()
+    is_zip = clean_path.endswith(".zip")
     tmp_dl = f"{LOCAL_RIGS}/{name}_download.{'zip' if is_zip else 'blend'}"
-    print(f"⬇️ Скачиваю официальный студийный риг {name.upper()}...", flush=True)
-    subprocess.run(["curl", "-fSL", "--progress-bar", "-o", tmp_dl, dl_url], check=True)
+    print(f"⬇️ Скачиваю официальный студийный риг {name.upper()} (HTTP/1.1 + автоповтор)...", flush=True)
+    fetch_file_robust(dl_url, tmp_dl)
 
     if is_zip:
         ex_dir = f"{LOCAL_RIGS}/{name}_unpacked"
@@ -154,6 +207,7 @@ def download_studio_rig(name, page_urls):
     else:
         shutil.move(tmp_dl, local_blend)
 
+    verify_blend_magic(local_blend)
     mb = os.path.getsize(local_blend) / (1024 * 1024)
     print(f"💾 Сохраняю {name}.blend ({mb:.1f} MB) навсегда на Google Диск...", flush=True)
     shutil.copy2(local_blend, drive_blend)

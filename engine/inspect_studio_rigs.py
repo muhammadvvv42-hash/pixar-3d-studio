@@ -65,6 +65,10 @@ def configure_cycles_gpu(scene):
     scene.render.simplify_subdivision_render = 2
     scene.render.simplify_subdivision = min(scene.render.simplify_subdivision, 2)
 
+    scene.render.film_transparent = False
+    scene.render.use_compositing = False
+    scene.render.use_sequencer = False
+
     try:
         scene.view_settings.view_transform = "AgX"
         for look in ("AgX - Punchy", "AgX - Medium High Contrast", "None"):
@@ -110,6 +114,10 @@ def inspect_scene(scene, meshes):
         "blender_version": bpy.app.version_string,
         "collections": [c.name for c in bpy.data.collections],
         "meshes": [],
+        "curves": [
+            {"name": o.name, "type": o.type, "materials": [m.name for m in getattr(o.data, "materials", []) if m]}
+            for o in scene.objects if o.type in ("CURVES", "CURVE") and not o.hide_render
+        ],
         "materials": [],
         "armatures": [],
     }
@@ -127,6 +135,7 @@ def inspect_scene(scene, meshes):
             "verts": len(o.data.vertices),
             "faces": len(o.data.polygons),
             "materials": [m.name for m in o.data.materials if m],
+            "particles": [ps.name for ps in o.particle_systems],
             "bbox_min": lo,
             "bbox_max": hi,
             "shape_keys_count": len(skeys),
@@ -178,6 +187,8 @@ def relax_pose(scene):
     for o in scene.objects:
         if o.type != "ARMATURE":
             continue
+        if o.animation_data:
+            o.animation_data.action = None
         p = o.pose.bones.get("Properties_IKFK")
         if p is not None:
             for k in ("ik_arm_left", "ik_arm_right", "IK_Arm_L", "IK_Arm_R"):
@@ -195,6 +206,7 @@ def relax_pose(scene):
             if pb is not None:
                 pb.rotation_mode = "XYZ"
                 pb.rotation_euler = Euler([math.radians(a) for a in deg], "XYZ")
+    scene.frame_set(1)
     bpy.context.view_layer.update()
 
 
@@ -202,7 +214,8 @@ def setup_studio_environment(scene, center, size):
     # Clean warm-dark studio world
     world = bpy.data.worlds.new("PixarStudioWorld")
     scene.world = world
-    world.use_nodes = True
+    if hasattr(world, "use_nodes"):
+        world.use_nodes = True
     nt = world.node_tree
     nt.nodes.clear()
     bg = nt.nodes.new("ShaderNodeBackground")
@@ -233,11 +246,8 @@ def setup_studio_environment(scene, center, size):
         ld.size = lsize
         ld.color = color
         lo = bpy.data.objects.new(lname, ld)
-        lo.location = loc
-        c = lo.constraints.new("TRACK_TO")
-        c.target = target_empty
-        c.track_axis = "TRACK_NEGATIVE_Z"
-        c.up_axis = "UP_Y"
+        lo.location = Vector(loc)
+        lo.rotation_euler = (center - lo.location).to_track_quat("-Z", "Y").to_euler()
         scene.collection.objects.link(lo)
 
     # Subtle studio floor sweep (context-free data API, works even if rig opens in Pose Mode)
@@ -254,7 +264,8 @@ def setup_studio_environment(scene, center, size):
     floor = bpy.data.objects.new("StudioFloor", fmesh)
     scene.collection.objects.link(floor)
     mat = bpy.data.materials.new("StudioFloorMat")
-    mat.use_nodes = True
+    if hasattr(mat, "use_nodes"):
+        mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     if bsdf:
         bsdf.inputs["Base Color"].default_value = (0.06, 0.07, 0.10, 1.0)
@@ -271,11 +282,8 @@ def create_camera(scene, name, loc, target_obj, lens=70.0, fstop=2.8):
     cd.dof.focus_object = target_obj
     cd.dof.aperture_fstop = fstop
     co = bpy.data.objects.new(name, cd)
-    co.location = loc
-    c = co.constraints.new("TRACK_TO")
-    c.target = target_obj
-    c.track_axis = "TRACK_NEGATIVE_Z"
-    c.up_axis = "UP_Y"
+    co.location = Vector(loc)
+    co.rotation_euler = (target_obj.location - co.location).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(co)
     return co
 

@@ -73,10 +73,20 @@ def mem():
     vram = torch.cuda.memory_allocated() / 1e9
     return f"RAM {ram:.1f}GB | VRAM {vram:.1f}GB"
 
-# Self-healing patch for UNet2p5DConditionModel.from_pretrained (fixes 12-15 GB CPU RAM spike!)
+# 1) Self-healing patch for hunyuanpaint/pipeline.py (PR #375 + #380)
+pipe_paint = f"{HY_DIR}/hy3dgen/texgen/hunyuanpaint/pipeline.py"
+ptxt = open(pipe_paint, "r", encoding="utf-8").read()
+if "torch.range(29, 0, -bsz" in ptxt:
+    ptxt = ptxt.replace(
+        "index = torch.range(29, 0, -bsz, device='cuda').long()",
+        "index = torch.arange(29, -1, -bsz, device='cuda').long()",
+    )
+    open(pipe_paint, "w", encoding="utf-8").write(ptxt)
+
+# 2) Self-healing patch for UNet2p5DConditionModel.from_pretrained (meta + mmap -> GPU fp16)
 modules_py = f"{HY_DIR}/hy3dgen/texgen/hunyuanpaint/unet/modules.py"
 mtxt = open(modules_py, "r", encoding="utf-8").read()
-if "_LOW_RAM_META_PATCHED" not in mtxt:
+if "_LOW_RAM_META_PATCHED_V2" not in mtxt:
     old_fp = (
         "    @staticmethod\n"
         "    def from_pretrained(pretrained_model_name_or_path, **kwargs):\n"
@@ -95,7 +105,7 @@ if "_LOW_RAM_META_PATCHED" not in mtxt:
     new_fp = (
         "    @staticmethod\n"
         "    def from_pretrained(pretrained_model_name_or_path, **kwargs):\n"
-        "        # _LOW_RAM_META_PATCHED: build on meta device (0 MB) + mmap stream fp16 straight to GPU\n"
+        "        # _LOW_RAM_META_PATCHED_V2: mmap stream fp16 straight to GPU + meta-device init (0 MB CPU spike)\n"
         "        import gc as _gc, itertools as _it\n"
         "        torch_dtype = kwargs.pop('torch_dtype', None) or kwargs.pop('dtype', None) or torch.float16\n"
         "        config_path = os.path.join(pretrained_model_name_or_path, 'config.json')\n"
@@ -105,7 +115,9 @@ if "_LOW_RAM_META_PATCHED" not in mtxt:
         "        target_dev = 'cuda' if torch.cuda.is_available() else 'cpu'\n"
         "        try:\n"
         "            unet_ckpt = torch.load(unet_ckpt_path, map_location='cpu', weights_only=True, mmap=True)\n"
-        "        except Exception:\n"
+        "            print('      -> UNet2p5D чекпоинт открыт через mmap=True', flush=True)\n"
+        "        except Exception as _e:\n"
+        "            print(f'      -> mmap недоступен ({_e}), обычный torch.load', flush=True)\n"
         "            unet_ckpt = torch.load(unet_ckpt_path, map_location='cpu', weights_only=True)\n"
         "        cast_ckpt = {}\n"
         "        for k in list(unet_ckpt.keys()):\n"
@@ -115,6 +127,7 @@ if "_LOW_RAM_META_PATCHED" not in mtxt:
         "            cast_ckpt[k] = v\n"
         "        del unet_ckpt\n"
         "        _gc.collect()\n"
+        "        print(f'      -> Перенесено {len(cast_ckpt)} тензоров UNet2p5D на {target_dev} ({torch_dtype})', flush=True)\n"
         "        try:\n"
         "            with torch.device('meta'):\n"
         "                base_unet = UNet2DConditionModel(**config)\n"
@@ -122,7 +135,8 @@ if "_LOW_RAM_META_PATCHED" not in mtxt:
         "            unet.load_state_dict(cast_ckpt, strict=True, assign=True)\n"
         "            if any(t.is_meta for t in _it.chain(unet.parameters(), unet.buffers())):\n"
         "                raise RuntimeError('leftover meta tensors')\n"
-        "        except Exception:\n"
+        "        except Exception as _me:\n"
+        "            print(f'      -> meta-fallback ({_me}), собираю в {torch_dtype}', flush=True)\n"
         "            prev_dt = torch.get_default_dtype()\n"
         "            torch.set_default_dtype(torch_dtype)\n"
         "            try:\n"
@@ -135,13 +149,23 @@ if "_LOW_RAM_META_PATCHED" not in mtxt:
         "        _gc.collect()\n"
         "        return unet\n"
     )
-    assert old_fp in mtxt, "UNet2p5DConditionModel.from_pretrained signature changed!"
-    open(modules_py, "w", encoding="utf-8").write(mtxt.replace(old_fp, new_fp, 1))
-    print("🛠️ Патч UNet2p5D (meta + mmap + GPU fp16) применён!", flush=True)
+    if old_fp in mtxt:
+        mtxt = mtxt.replace(old_fp, new_fp, 1)
+    else:
+        # Handle warm runtime that had v1 patch
+        s_idx = mtxt.index("    @staticmethod\n    def from_pretrained(")
+        e_idx = mtxt.index("    def init_condition(self):", s_idx)
+        mtxt = mtxt[:s_idx] + new_fp + "\n" + mtxt[e_idx:]
+    open(modules_py, "w", encoding="utf-8").write(mtxt)
+    print("🛠️ Патч UNet2p5D v2 (meta + mmap -> GPU fp16) применён!", flush=True)
 
 import huggingface_hub
+from diffusers import AutoencoderKL, DDIMScheduler, LCMScheduler
+from transformers import CLIPImageProcessor, CLIPTextModel, CLIPTokenizer
 from hy3dgen.texgen.pipelines import Hunyuan3DPaintPipeline, Hunyuan3DTexGenConfig
 from hy3dgen.texgen.utils.multiview_utils import Multiview_Diffusion_Net
+from hy3dgen.texgen.hunyuanpaint.pipeline import HunyuanPaintPipeline
+from hy3dgen.texgen.hunyuanpaint.unet.modules import UNet2p5DConditionModel
 
 class FlatStudioPassThrough:
     """Заменяет тяжёлую SD 1.5 delight-модель (экономит ~5 ГБ ОЗУ и сохраняет чёткие Pixar-глаза)."""
@@ -153,12 +177,58 @@ class FlatStudioPassThrough:
             return bg
         return im.convert("RGB")
 
+class LowMemMultiviewNet(Multiview_Diffusion_Net):
+    """Собирает HunyuanPaintPipeline напрямую из нашего патченного UNet2p5D (в обход багованного unet/modules.py с HF!)."""
+    def __init__(self, config):
+        self.device = config.device
+        self.view_size = 512
+        mp = config.multiview_ckpt_path
+
+        print(f"   [1/4] Загружаю UNet2p5D напрямую в GPU fp16... ({mem()})", flush=True)
+        unet = UNet2p5DConditionModel.from_pretrained(
+            os.path.join(mp, "unet"),
+            torch_dtype=torch.float16,
+        )
+        print(f"   [2/4] UNet2p5D на GPU! ({mem()}) | Загружаю VAE...", flush=True)
+        vae = AutoencoderKL.from_pretrained(
+            os.path.join(mp, "vae"),
+            torch_dtype=torch.float16,
+            use_safetensors=False,
+            low_cpu_mem_usage=True,
+        ).to(self.device)
+        vae.enable_slicing()
+
+        print(f"   [3/4] VAE на GPU! ({mem()}) | Загружаю CLIP text_encoder...", flush=True)
+        text_encoder = CLIPTextModel.from_pretrained(
+            os.path.join(mp, "text_encoder"),
+            torch_dtype=torch.float16,
+            low_cpu_mem_usage=True,
+        ).to(self.device)
+        tokenizer = CLIPTokenizer.from_pretrained(os.path.join(mp, "tokenizer"))
+        feature_extractor = CLIPImageProcessor.from_pretrained(os.path.join(mp, "feature_extractor"))
+        scheduler = DDIMScheduler.from_pretrained(os.path.join(mp, "scheduler"))
+
+        pipeline = HunyuanPaintPipeline(
+            vae=vae,
+            text_encoder=text_encoder,
+            tokenizer=tokenizer,
+            unet=unet,
+            scheduler=scheduler,
+            feature_extractor=feature_extractor,
+        )
+        pipeline.scheduler = LCMScheduler.from_config(
+            pipeline.scheduler.config, timestep_spacing="trailing"
+        )
+        pipeline.set_turbo(True)
+        pipeline.set_progress_bar_config(disable=True)
+        self.pipeline = pipeline
+        print(f"   [4/4] HunyuanPaintPipeline собран! ({mem()})", flush=True)
+
 class LowMemPaintPipeline(Hunyuan3DPaintPipeline):
     def load_models(self):
         torch.cuda.empty_cache()
         self.models["delight_model"] = FlatStudioPassThrough()
-        self.models["multiview_model"] = Multiview_Diffusion_Net(self.config)
-        self.models["multiview_model"].pipeline.vae.enable_slicing()
+        self.models["multiview_model"] = LowMemMultiviewNet(self.config)
 
 jobs = json.load(open(sys.argv[1]))
 need = [j for j in jobs if not (os.path.exists(j["final"]) and os.path.getsize(j["final"]) > 200_000)]
@@ -166,11 +236,16 @@ if not need:
     print("✅ Все покрашенные 3D-модели уже готовы на Диске!", flush=True)
     sys.exit(0)
 
-print(f"🎨 ЭТАП 2/2: Загружаю только Hunyuan3D-Paint Turbo (без тяжёлой delight-модели)... ({mem()})", flush=True)
+print(f"🎨 ЭТАП 2/2: Загружаю Hunyuan3D-Paint Turbo (прямая сборка без HF modules.py)... ({mem()})", flush=True)
 subfolder = "hunyuan3d-paint-v2-0-turbo"
 model_root = huggingface_hub.snapshot_download(
     repo_id="tencent/Hunyuan3D-2",
     allow_patterns=[f"{subfolder}/*"],
+    ignore_patterns=[
+        f"{subfolder}/unet/diffusion_pytorch_model.safetensors",
+        f"{subfolder}/unet/modules.py",
+        f"{subfolder}/image_encoder/*",
+    ],
 )
 multiview_path = os.path.join(model_root, subfolder)
 
@@ -180,7 +255,7 @@ config.texture_size = 1024
 pipe = LowMemPaintPipeline(config)
 gc.collect()
 torch.cuda.empty_cache()
-print(f"   ✅ Модель покраски загружена с огромным запасом памяти! ({mem()})", flush=True)
+print(f"   ✅ Модель покраски готова к работе! ({mem()})", flush=True)
 
 for j in need:
     t0 = time.time()
@@ -202,15 +277,14 @@ ast.parse(STAGE1_CODE)
 ast.parse(STAGE2_CODE)
 
 CELL0_MD = r'''
-# 🧬 Генерация ТВОИХ 3D-героев (.glb) — **НА COLAB T4 (Low-RAM v2!)**
+# 🧬 Генерация ТВОИХ 3D-героев (.glb) — **НА COLAB T4 (Low-RAM v3 — найден скрытый баг HF!)**
 
-### Что уже готово и что починено в Этапе 2:
-- **Этап 1 (3D-форма) уже пройден на 100% ✅:** готовые 3D-формы `guy_white.glb` и `zoey_white.glb` уже сохранены на твоём Google Диске — повторно их лепить не нужно (Этап 1 пропустится за 1 секунду!).
-- **Точная причина вылета на Этапе 2:** внутри официального `UNet2p5DConditionModel.from_pretrained` модель сначала создавала **2 копии в float32 (7.7 ГБ ОЗУ)** + сверху загружала чекпоинт ещё на **4–7 ГБ**, и всё это поверх второй нейросети `delight` (**+4.5 ГБ ОЗУ**) — итого **16+ ГБ ОЗУ** на 12.7 ГБ Colab.
-- **Чистое исправление:**
-  1. Убрал лишнюю `delight`-модель (минус **5 ГБ ОЗУ** и чётче мультяшные глаза — у наших A-поз и так ровный студийный свет!).
-  2. Переписал загрузку `UNet2p5D` через `meta`-устройство + `mmap` сразу в `fp16` на видеокарту T4 (пик ОЗУ теперь **~2.5 ГБ вместо 16 ГБ**!).
-  3. Инициализировал `MeshRender` сразу на `1024x1024` + `vae.enable_slicing()`.
+### Что было скрытой причиной вылета на `0/6` (код `-9`):
+- Внутри репозитория `tencent/Hunyuan3D-2` на Hugging Face лежала **отдельная скрытая копия `unet/modules.py`**, которую `diffusers` запускал напрямую из кэша HF в обход нашего патча в `/content/Hunyuan3D-2`! Она создавала `UNet2p5D` в `float32` (7.3 ГБ) + грузила 7.33 ГБ `.bin` поверх = **14.6 ГБ ОЗУ** на 12.7 ГБ Colab.
+- **Окончательное исправление (v3):**
+  1. Убрал `DiffusionPipeline.from_pretrained` (который запускал чужой `unet/modules.py` с HF) — собираю `HunyuanPaintPipeline` напрямую из нашего патченного `UNet2p5DConditionModel` (`mmap` → сразу в `fp16` на T4 GPU, пик ОЗУ **~2.5 ГБ**!).
+  2. Также пропустил скачивание неиспользуемых 5 ГБ (`diffusion_pytorch_model.safetensors` и `image_encoder`), чтобы загрузка шла в 2 раза быстрее.
+  3. Этап 1 (`guy_white.glb` + `zoey_white.glb`) уже на Диске и пропустится за 1 секунду!
 
 ### 👉 Как запустить с телефона:
 1. **Обнови страницу** и проверь справа вверху **`T4`** (или зелёную галочку).

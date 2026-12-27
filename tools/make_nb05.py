@@ -5,32 +5,32 @@ import os
 CELL0_MD = r'''
 # 🎬 Студийные Pixar 3D-герои — **Blender Studio (`Rain` & `Snow`) + Blender 5.2 LTS**
 
-### Что сделает этот ноутбук сам за ~2 минуты (без регистраций и скачиваний на телефон!):
-1. Установит новейший **Blender 5.2 LTS** с поддержкой видеокарты **T4 GPU (Cycles CUDA)**.
+### Работает даже на обычном бесплатном CPU (без лимита GPU!):
+1. Установит **Blender 5.2 LTS** (автоматически использует T4 GPU, а если GPU-лимит исчерпан — спокойно отработает на бесплатном CPU!).
 2. **Сам бесплатно скачает** официальных студийных Pixar-героев **Rain v4** (база для Зои) и **Snow v4** (база для Макса) напрямую с `studio.blender.org` и сохранит их в твой Google Диск (`NeOtvechat_3D_Studio/rigs_studio/`).
-3. Считает точные названия всех костей лица, рта, глаз и материалов в JSON — чтобы я сразу точно перекрасил/переодел их в **Зои** и **Макса** и подключил липсинк под твою озвучку.
-4. Отрендерит **чёткие студийные портреты (полный рост + лицо крупно)** в Cycles GPU — чтобы ты сразу увидел настоящую Pixar-чистоту!
+3. Считает точные названия всех костей лица, рта, глаз и материалов в JSON.
+4. Отрендерит **чёткие студийные Pixar-портреты (полный рост + лицо крупно)** с шумоподавлением OpenImageDenoise!
 
 ### 👉 Как запустить с телефона:
-1. Сверху проверь, что выбрана видеокарта **`T4`** (`☰` → `Среда выполнения` → `Сменить среду выполнения` → `T4 GPU`).
+1. Если вылезет окно «Невозможно подключиться к ускорителю (GPU)» — спокойно нажми синюю кнопку **«Подключиться без ускорителя (GPU)»**!
 2. Нажми **`☰`** → **`Среда выполнения`** → **`Выполнить все`**.
 3. Подожди ~2–3 минуты и напиши мне в чат **«готово»**!
 '''.strip()
 
 CELL1_CODE = r'''
-#@title 1️⃣ Проверка видеокарты T4 и подключение Google Диска
-import os, torch
+#@title 1️⃣ Проверка среды (GPU или бесплатный CPU) и подключение Google Диска
+import os, shutil, subprocess
 from google.colab import drive
 
-if not torch.cuda.is_available():
-    raise RuntimeError(
-        "❌ Включи бесплатную видеокарту T4 GPU:\n"
-        "☰ -> Среда выполнения -> Сменить среду выполнения -> T4 GPU -> Сохранить"
-    )
+has_gpu = False
+if shutil.which("nvidia-smi"):
+    r = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        has_gpu = True
+        print(f"✅ Видеокарта активна: {r.stdout.strip()}", flush=True)
 
-gpu_name = torch.cuda.get_device_name(0)
-vram = torch.cuda.get_device_properties(0).total_memory / (1024**3)
-print(f"✅ Видеокарта готова: {gpu_name} ({vram:.1f} GB VRAM)", flush=True)
+if not has_gpu:
+    print("✅ Работаю на бесплатном CPU (для скачивания Rain/Snow, анализа костей и 4 портретов GPU не нужен!)", flush=True)
 
 drive.mount('/content/drive', force_remount=False)
 PROJECT_DIR = "/content/drive/MyDrive/NeOtvechat_3D_Studio"
@@ -300,10 +300,9 @@ nb = {
     "nbformat": 4,
     "nbformat_minor": 0,
     "metadata": {
-        "colab": {"provenance": [], "gpuType": "T4"},
+        "colab": {"provenance": []},
         "kernelspec": {"name": "python3", "display_name": "Python 3"},
-        "language_info": {"name": "python"},
-        "accelerator": "GPU"
+        "language_info": {"name": "python"}
     },
     "cells": [md_cell(CELL0_MD), code_cell(CELL1_CODE), code_cell(CELL2_CODE), code_cell(CELL3_CODE), code_cell(CELL4_CODE)]
 }

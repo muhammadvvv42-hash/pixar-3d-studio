@@ -313,7 +313,14 @@ def main():
 
     target_full = setup_studio_environment(scene, center, size)
 
-    # 1) Full-body 3/4 portrait
+    # 1) Full-body 3/4 portrait (auto-scaled on CPU so all 4 renders finish in ~45s!)
+    is_gpu = (scene.cycles.device == "GPU")
+    if not is_gpu:
+        scene.cycles.max_bounces = 6
+        scene.cycles.diffuse_bounces = 3
+        scene.cycles.glossy_bounces = 3
+        scene.cycles.adaptive_threshold = 0.03
+
     cam_full = create_camera(
         scene,
         "CamFull",
@@ -323,14 +330,14 @@ def main():
         fstop=4.0,
     )
     scene.camera = cam_full
-    scene.render.resolution_x = 720
-    scene.render.resolution_y = 1080
+    scene.render.resolution_x = 720 if is_gpu else 512
+    scene.render.resolution_y = 1080 if is_gpu else 768
     scene.render.resolution_percentage = 100
-    scene.cycles.samples = args.samples_full
+    scene.cycles.samples = args.samples_full if is_gpu else 18
     scene.render.image_settings.file_format = "PNG"
     full_path = os.path.join(args.out_dir, f"{args.name.upper()}_FULL.png")
     scene.render.filepath = full_path
-    print(f"  Rendering full-body studio shot -> {full_path}...", flush=True)
+    print(f"  Rendering full-body studio shot ({scene.render.resolution_x}x{scene.render.resolution_y}, {scene.cycles.samples} spp, {scene.cycles.device}) -> {full_path}...", flush=True)
     bpy.ops.render.render(write_still=True)
 
     # 2) Face close-up (top 14% of character height = eyes/face center)
@@ -347,12 +354,12 @@ def main():
         fstop=2.2,
     )
     scene.camera = cam_face
-    scene.render.resolution_x = 840
-    scene.render.resolution_y = 840
-    scene.cycles.samples = args.samples_face
+    scene.render.resolution_x = 840 if is_gpu else 640
+    scene.render.resolution_y = 840 if is_gpu else 640
+    scene.cycles.samples = args.samples_face if is_gpu else 24
     face_path = os.path.join(args.out_dir, f"{args.name.upper()}_FACE.png")
     scene.render.filepath = face_path
-    print(f"  Rendering Pixar face close-up -> {face_path}...", flush=True)
+    print(f"  Rendering Pixar face close-up ({scene.render.resolution_x}x{scene.render.resolution_y}, {scene.cycles.samples} spp, {scene.cycles.device}) -> {face_path}...", flush=True)
     bpy.ops.render.render(write_still=True)
 
     print(f"✅ Done inspecting and rendering {args.name.upper()}!", flush=True)

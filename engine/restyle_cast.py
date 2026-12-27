@@ -274,11 +274,17 @@ def _measure_arm_wrist_z(arm_obj, is_snow=False):
 
 
 def _set_arm_ik_mode(arm_obj, is_snow, ik_val):
+    target_keys = ("ik_left_upperarm", "ik_right_upperarm") if is_snow else ("ik_arm_left", "ik_arm_right")
     for pb in arm_obj.pose.bones:
-        for k in list(pb.keys()):
-            kl = k.lower()
-            if "ik_" in kl and ("arm" in kl or "upperarm" in kl) and "stretch" not in kl and "pole" not in kl:
-                pb[k] = float(ik_val)
+        for k in target_keys:
+            if k in pb:
+                cur = pb[k]
+                if isinstance(cur, bool):
+                    pb[k] = bool(ik_val)
+                elif isinstance(cur, int):
+                    pb[k] = int(round(ik_val))
+                else:
+                    pb[k] = float(ik_val)
     arm_obj.update_tag()
 
 

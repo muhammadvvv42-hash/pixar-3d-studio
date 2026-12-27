@@ -262,6 +262,10 @@ META_JSON = f"{EP_DIR}/render_meta.json"
 RESTYLE_SCRIPT = "/content/pixar-3d-studio/engine/restyle_cast.py"
 ANIMATE_SCRIPT = "/content/pixar-3d-studio/engine/animate_episode.py"
 
+# Всегда подтягиваем свежие фиксы с GitHub перед рендером
+subprocess.run(["git", "-C", "/content/pixar-3d-studio", "fetch", "origin", "studio-v1"], check=True)
+subprocess.run(["git", "-C", "/content/pixar-3d-studio", "reset", "--hard", "origin/studio-v1"], check=True)
+
 # Очищаем старые кадры перед новым рендером
 if os.path.exists(FRAMES_DIR):
     shutil.rmtree(FRAMES_DIR)

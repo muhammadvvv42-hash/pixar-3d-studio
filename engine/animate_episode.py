@@ -414,6 +414,7 @@ class CloudRigActor:
             nod += 2.5 * math.sin(t * 6.0)
 
         if self.head is not None:
+            self.head.lock_rotation = (False, False, False)
             self.head.rotation_mode = "XYZ"
             self.head.rotation_euler = Euler((
                 math.radians(1.5 + nod),
@@ -422,6 +423,7 @@ class CloudRigActor:
             ), "XYZ")
 
         if self.neck is not None:
+            self.neck.lock_rotation = (False, False, False)
             self.neck.rotation_mode = "XYZ"
             self.neck.rotation_euler = Euler((
                 math.radians(0.8 * math.sin(t * 1.8)),
@@ -430,6 +432,7 @@ class CloudRigActor:
             ), "XYZ")
 
         if self.chest is not None:
+            self.chest.lock_rotation = (False, False, False)
             self.chest.rotation_mode = "XYZ"
             breath = 1.6 * math.sin(t * 2.1 + (0.0 if not self.is_snow else 0.9))
             self.chest.rotation_euler = Euler((
@@ -500,7 +503,8 @@ def main():
     scene.render.use_simplify = True
     scene.render.simplify_subdivision_render = 1
     scene.render.simplify_subdivision = 1
-    scene.render.use_persistent_data = True
+    if hasattr(scene.render, "use_persistent_data"):
+        scene.render.use_persistent_data = True
 
     if is_gpu:
         fps = 24
